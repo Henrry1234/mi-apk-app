@@ -1,105 +1,175 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
-    <meta charset="UTF-8">
-    <title>Mi App</title>
-    <!-- Viewport para dispositivos móviles -->
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <!-- Política de seguridad de contenido -->
-    <meta http-equiv="Content-Security-Policy"
-          content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'">
+    <meta charset="utf-8">
+    <!-- Viewport optimizado para WebView -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+    <title>🐍 Snake – Android WebView</title>
+
     <style>
-        /* Reset y box‑sizing */
-        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+        /* Reset básico */
+        *, *::before, *::after { box-sizing: border-box; margin:0; padding:0; }
 
         html, body {
             height: 100%;
-            font-family: system-ui, -apple-system, BlinkMacSystemFont,
-                         "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-            background: #f5f5f5;
-            color: #212121;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
+            background:#0d1117;
+            color:#fff;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            display:flex;
+            flex-direction:column;
+            align-items:center;
+            justify-content:center;
+            text-align:center;
         }
 
-        h1 {
-            margin-bottom: 16px;
-            font-size: 1.8rem;
-            text-align: center;
+        h2 { margin-bottom:0.5rem; }
+
+        p { margin:0.5rem 0; font-size:1.1rem; }
+
+        /* Canvas adaptable: mantiene proporción 1:1 y se adapta al ancho disponible */
+        #gameCanvas {
+            width: 90vw;
+            max-width: 320px;      /* tamaño máximo para tablets */
+            aspect-ratio: 1 / 1;   /* mantiene cuadrado */
+            background:#000;
+            border-radius:12px;
+            touch-action: none;    /* evita gestos del navegador */
         }
 
-        p {
-            margin-bottom: 24px;
-            font-size: 1rem;
-            text-align: center;
+        /* Botón grande y táctil */
+        .btn {
+            margin-top:1rem;
+            padding:0.9rem 1.8rem;
+            font-size:1.2rem;
+            background:#1f6feb;
+            color:#fff;
+            border:none;
+            border-radius:10px;
+            cursor:pointer;
+            min-width:150px;
+            min-height:48px;      /* zona táctil mínima recomendada */
         }
 
-        button {
-            min-width: 44px;          /* Tamaño táctil mínimo */
-            min-height: 44px;
-            padding: 12px 24px;
-            font-size: 1rem;
-            border: none;
-            border-radius: 4px;
-            background: #6200EE;
-            color: #fff;
-            cursor: pointer;
-        }
+        .btn:active { background:#165ac9; }
 
-        button:active {
-            background: #3700B3;
-        }
-
-        /* Modal simple */
-        #modalOverlay {
-            position: fixed;
-            inset: 0;
-            background: rgba(0, 0, 0, 0.5);
-            display: none;
-            align-items: center;
-            justify-content: center;
-        }
-
-        #modal {
-            background: #fff;
-            padding: 24px;
-            border-radius: 8px;
-            max-width: 90%;
-            text-align: center;
-            box-shadow: 0 2px 10px rgba(0,0,0,.2);
-        }
-
-        #modal button {
-            background: #03DAC5;
-            margin-top: 16px;
-        }
+        /* Evita selección accidental de texto */
+        button, canvas { -webkit-user-select:none; -ms-user-select:none; user-select:none; }
     </style>
 </head>
 <body>
-    <h1>Hola desde mi APK</h1>
-    <p>Esto funciona con estilos responsivos y botones táctiles.</p>
-    <button id="showBtn">Probar</button>
+    <h2>🐍 Snake</h2>
+    <p>Puntos: <span id="score">0</span></p>
 
-    <!-- Modal que reemplaza al alert() -->
-    <div id="modalOverlay">
-        <div id="modal">
-            <p>¡Funciona!</p>
-            <button id="closeBtn">Cerrar</button>
-        </div>
-    </div>
+    <canvas id="gameCanvas" width="300" height="300"></canvas>
+
+    <button class="btn" id="startBtn">▶ Start</button>
 
     <script>
-        // Mostrar modal
-        document.getElementById('showBtn').addEventListener('click', function () {
-            document.getElementById('modalOverlay').style.display = 'flex';
-        });
+        // Código del juego – sin dependencias externas
+        (function () {
+            const canvas = document.getElementById('gameCanvas');
+            const ctx = canvas.getContext('2d');
+            const scoreEl = document.getElementById('score');
+            const startBtn = document.getElementById('startBtn');
 
-        // Ocultar modal
-        document.getElementById('closeBtn').addEventListener('click', function () {
-            document.getElementById('modalOverlay').style.display = 'none';
-        });
+            const CELL = 15;               // tamaño de cada celda
+            const GRID = 20;               // número de celdas por fila/columna
+            const FPS = 130;               // intervalo de actualización (ms)
+
+            let snake, direction, food, score, loopId;
+            let touchStartX, touchStartY;
+
+            // Inicia o reinicia el juego
+            function startGame() {
+                snake = [{ x: CELL * (GRID / 2), y: CELL * (GRID / 2) }];
+                direction = { x: CELL, y: 0 };
+                score = 0;
+                scoreEl.textContent = score;
+                placeFood();
+                clearInterval(loopId);
+                loopId = setInterval(gameLoop, FPS);
+            }
+
+            // Posiciona la comida en una celda aleatoria
+            function placeFood() {
+                food = {
+                    x: Math.floor(Math.random() * GRID) * CELL,
+                    y: Math.floor(Math.random() * GRID) * CELL
+                };
+            }
+
+            // Bucle principal del juego
+            function gameLoop() {
+                const head = { x: snake[0].x + direction.x, y: snake[0].y + direction.y };
+
+                // Colisión con paredes o consigo mismo
+                if (
+                    head.x < 0 || head.x >= GRID * CELL ||
+                    head.y < 0 || head.y >= GRID * CELL ||
+                    snake.some(seg => seg.x === head.x && seg.y === head.y)
+                ) {
+                    clearInterval(loopId);
+                    alert('Game Over: ' + score);
+                    return;
+                }
+
+                snake.unshift(head); // Añade nueva cabeza
+
+                // Comer comida
+                if (head.x === food.x && head.y === food.y) {
+                    score += 10;
+                    scoreEl.textContent = score;
+                    placeFood();
+                } else {
+                    snake.pop(); // Elimina la cola
+                }
+
+                draw();
+            }
+
+            // Renderiza el estado actual
+            function draw() {
+                ctx.fillStyle = '#000';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+                // Dibujar comida
+                ctx.fillStyle = 'red';
+                ctx.fillRect(food.x, food.y, CELL - 1, CELL - 1);
+
+                // Dibujar serpiente
+                ctx.fillStyle = 'lime';
+                snake.forEach(part => {
+                    ctx.fillRect(part.x, part.y, CELL - 1, CELL - 1);
+                });
+            }
+
+            // Gestos táctiles para cambiar dirección
+            canvas.addEventListener('touchstart', e => {
+                const touch = e.touches[0];
+                touchStartX = touch.clientX;
+                touchStartY = touch.clientY;
+            });
+
+            canvas.addEventListener('touchend', e => {
+                const touch = e.changedTouches[0];
+                const dx = touch.clientX - touchStartX;
+                const dy = touch.clientY - touchStartY;
+
+                if (Math.abs(dx) > Math.abs(dy)) {
+                    // Movimiento horizontal
+                    direction = dx > 0 ? { x: CELL, y: 0 } : { x: -CELL, y: 0 };
+                } else {
+                    // Movimiento vertical
+                    direction = dy > 0 ? { x: 0, y: CELL } : { x: 0, y: -CELL };
+                }
+            });
+
+            // Botón de inicio
+            startBtn.addEventListener('click', startGame);
+
+            // Inicia automáticamente al cargar (opcional)
+            // startGame();
+        })();
     </script>
 </body>
 </html>
