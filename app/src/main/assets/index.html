@@ -2,174 +2,262 @@
 <html lang="es">
 <head>
     <meta charset="utf-8">
-    <!-- Viewport optimizado para WebView -->
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
     <title>🐍 Snake – Android WebView</title>
 
     <style>
-        /* Reset básico */
-        *, *::before, *::after { box-sizing: border-box; margin:0; padding:0; }
+        :root {
+            --bg-color: #0d1117;
+            --primary: #1f6feb;
+            --food: #ff5555;
+            --snake: #00ff00;
+            --canvas-size: 300px;      /* fallback for very small screens */
+        }
 
         html, body {
+            margin: 0;
+            padding: 0;
             height: 100%;
-            background:#0d1117;
-            color:#fff;
+            background: var(--bg-color);
+            color: #fff;
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-            display:flex;
-            flex-direction:column;
-            align-items:center;
-            justify-content:center;
-            text-align:center;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: flex-start;
+            text-align: center;
         }
 
-        h2 { margin-bottom:0.5rem; }
+        h2 {
+            margin: 1rem 0 0.5rem;
+            font-size: 1.8rem;
+        }
 
-        p { margin:0.5rem 0; font-size:1.1rem; }
+        #score {
+            margin-bottom: 1rem;
+            font-size: 1.2rem;
+        }
 
-        /* Canvas adaptable: mantiene proporción 1:1 y se adapta al ancho disponible */
-        #gameCanvas {
+        /* Canvas responsive container */
+        .canvas-wrapper {
             width: 90vw;
-            max-width: 320px;      /* tamaño máximo para tablets */
-            aspect-ratio: 1 / 1;   /* mantiene cuadrado */
-            background:#000;
-            border-radius:12px;
-            touch-action: none;    /* evita gestos del navegador */
+            max-width: 320px;               /* keep it reasonable on tablets */
+            aspect-ratio: 1 / 1;            /* keep square */
+            background: #000;
+            border-radius: 12px;
+            overflow: hidden;
+            margin-bottom: 1rem;
         }
 
-        /* Botón grande y táctil */
-        .btn {
-            margin-top:1rem;
-            padding:0.9rem 1.8rem;
-            font-size:1.2rem;
-            background:#1f6feb;
-            color:#fff;
-            border:none;
-            border-radius:10px;
-            cursor:pointer;
-            min-width:150px;
-            min-height:48px;      /* zona táctil mínima recomendada */
+        canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
         }
 
-        .btn:active { background:#165ac9; }
+        button {
+            min-width: 120px;
+            min-height: 48px;
+            padding: 0 1rem;
+            margin: 0.3rem;
+            background: var(--primary);
+            color: #fff;
+            border: none;
+            border-radius: 10px;
+            font-size: 1rem;
+            font-weight: 600;
+            cursor: pointer;
+        }
 
-        /* Evita selección accidental de texto */
-        button, canvas { -webkit-user-select:none; -ms-user-select:none; user-select:none; }
+        button:active {
+            background: #1558b0;
+        }
+
+        /* Directional pad – optional but improves touch UX */
+        .dpad {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 0.4rem;
+            margin-top: 0.5rem;
+        }
+
+        .dpad button {
+            min-width: 0;
+            min-height: 0;
+            width: 60px;
+            height: 60px;
+            font-size: 1.4rem;
+            line-height: 1;
+            padding: 0;
+        }
+
+        .hidden {
+            display: none;
+        }
     </style>
 </head>
+
 <body>
     <h2>🐍 Snake</h2>
-    <p>Puntos: <span id="score">0</span></p>
+    <p id="score">Puntos: <span id="points">0</span></p>
 
-    <canvas id="gameCanvas" width="300" height="300"></canvas>
+    <div class="canvas-wrapper">
+        <canvas id="gameCanvas"></canvas>
+    </div>
 
-    <button class="btn" id="startBtn">▶ Start</button>
+    <button id="startBtn">▶ Iniciar</button>
+
+    <!-- D‑pad for touch devices -->
+    <div class="dpad hidden" id="dpad">
+        <button id="upBtn">▲</button>
+        <button id="leftBtn">◀</button>
+        <button id="rightBtn">▶</button>
+        <button id="downBtn">▼</button>
+    </div>
 
     <script>
-        // Código del juego – sin dependencias externas
-        (function () {
-            const canvas = document.getElementById('gameCanvas');
-            const ctx = canvas.getContext('2d');
-            const scoreEl = document.getElementById('score');
-            const startBtn = document.getElementById('startBtn');
+        'use strict';
+        // ---------- Config ----------
+        const CELL_SIZE = 15;          // px (logical size, not CSS)
+        const GRID_COUNT = 20;         // 20 × 20 cells → 300 logical px
+        const SPEED_MS = 130;          // game loop interval
 
-            const CELL = 15;               // tamaño de cada celda
-            const GRID = 20;               // número de celdas por fila/columna
-            const FPS = 130;               // intervalo de actualización (ms)
+        // ---------- State ----------
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const pointsEl = document.getElementById('points');
+        const startBtn = document.getElementById('startBtn');
+        const dpad = document.getElementById('dpad');
 
-            let snake, direction, food, score, loopId;
-            let touchStartX, touchStartY;
+        let snake = [];                 // array of {x, y}
+        let direction = { x: CELL_SIZE, y: 0 };
+        let food = null;
+        let score = 0;
+        let loopId = null;
 
-            // Inicia o reinicia el juego
-            function startGame() {
-                snake = [{ x: CELL * (GRID / 2), y: CELL * (GRID / 2) }];
-                direction = { x: CELL, y: 0 };
-                score = 0;
-                scoreEl.textContent = score;
-                placeFood();
-                clearInterval(loopId);
-                loopId = setInterval(gameLoop, FPS);
-            }
+        // ---------- Helpers ----------
+        function resizeCanvas() {
+            // logical size is always 300×300 (GRID_COUNT * CELL_SIZE)
+            canvas.width = GRID_COUNT * CELL_SIZE;
+            canvas.height = GRID_COUNT * CELL_SIZE;
+        }
 
-            // Posiciona la comida en una celda aleatoria
-            function placeFood() {
-                food = {
-                    x: Math.floor(Math.random() * GRID) * CELL,
-                    y: Math.floor(Math.random() * GRID) * CELL
-                };
-            }
+        function randomFood() {
+            const max = GRID_COUNT - 1;
+            return {
+                x: Math.floor(Math.random() * max) * CELL_SIZE,
+                y: Math.floor(Math.random() * max) * CELL_SIZE
+            };
+        }
 
-            // Bucle principal del juego
-            function gameLoop() {
-                const head = { x: snake[0].x + direction.x, y: snake[0].y + direction.y };
+        function draw() {
+            // clear
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-                // Colisión con paredes o consigo mismo
-                if (
-                    head.x < 0 || head.x >= GRID * CELL ||
-                    head.y < 0 || head.y >= GRID * CELL ||
-                    snake.some(seg => seg.x === head.x && seg.y === head.y)
-                ) {
-                    clearInterval(loopId);
-                    alert('Game Over: ' + score);
-                    return;
-                }
+            // food
+            ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--food');
+            ctx.fillRect(food.x, food.y, CELL_SIZE - 1, CELL_SIZE - 1);
 
-                snake.unshift(head); // Añade nueva cabeza
-
-                // Comer comida
-                if (head.x === food.x && head.y === food.y) {
-                    score += 10;
-                    scoreEl.textContent = score;
-                    placeFood();
-                } else {
-                    snake.pop(); // Elimina la cola
-                }
-
-                draw();
-            }
-
-            // Renderiza el estado actual
-            function draw() {
-                ctx.fillStyle = '#000';
-                ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-                // Dibujar comida
-                ctx.fillStyle = 'red';
-                ctx.fillRect(food.x, food.y, CELL - 1, CELL - 1);
-
-                // Dibujar serpiente
-                ctx.fillStyle = 'lime';
-                snake.forEach(part => {
-                    ctx.fillRect(part.x, part.y, CELL - 1, CELL - 1);
-                });
-            }
-
-            // Gestos táctiles para cambiar dirección
-            canvas.addEventListener('touchstart', e => {
-                const touch = e.touches[0];
-                touchStartX = touch.clientX;
-                touchStartY = touch.clientY;
+            // snake
+            ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--snake');
+            snake.forEach(part => {
+                ctx.fillRect(part.x, part.y, CELL_SIZE - 1, CELL_SIZE - 1);
             });
+        }
 
-            canvas.addEventListener('touchend', e => {
-                const touch = e.changedTouches[0];
-                const dx = touch.clientX - touchStartX;
-                const dy = touch.clientY - touchStartY;
+        function gameOver() {
+            clearInterval(loopId);
+            alert('Game Over – Puntuación: ' + score);
+            startBtn.classList.remove('hidden');
+            dpad.classList.add('hidden');
+        }
 
-                if (Math.abs(dx) > Math.abs(dy)) {
-                    // Movimiento horizontal
-                    direction = dx > 0 ? { x: CELL, y: 0 } : { x: -CELL, y: 0 };
-                } else {
-                    // Movimiento vertical
-                    direction = dy > 0 ? { x: 0, y: CELL } : { x: 0, y: -CELL };
-                }
-            });
+        function step() {
+            const head = { x: snake[0].x + direction.x, y: snake[0].y + direction.y };
 
-            // Botón de inicio
-            startBtn.addEventListener('click', startGame);
+            // wall collision
+            if (head.x < 0 || head.x >= canvas.width || head.y < 0 || head.y >= canvas.height) {
+                return gameOver();
+            }
 
-            // Inicia automáticamente al cargar (opcional)
-            // startGame();
-        })();
+            // self collision
+            if (snake.some(seg => seg.x === head.x && seg.y === head.y)) {
+                return gameOver();
+            }
+
+            snake.unshift(head);
+
+            // eat food?
+            if (head.x === food.x && head.y === food.y) {
+                score += 10;
+                pointsEl.textContent = score;
+                food = randomFood();
+            } else {
+                snake.pop(); // move forward
+            }
+
+            draw();
+        }
+
+        function startGame() {
+            // reset state
+            snake = [{ x: CELL_SIZE * 10, y: CELL_SIZE * 10 }];
+            direction = { x: CELL_SIZE, y: 0 };
+            food = randomFood();
+            score = 0;
+            pointsEl.textContent = score;
+
+            // UI
+            startBtn.classList.add('hidden');
+            dpad.classList.remove('hidden');
+
+            // start loop
+            clearInterval(loopId);
+            loopId = setInterval(step, SPEED_MS);
+            draw();
+        }
+
+        // ---------- Input ----------
+        // Buttons
+        startBtn.addEventListener('click', startGame);
+
+        // D‑pad
+        const setDir = (dx, dy) => {
+            // prevent reverse direction (e.g., left when moving right)
+            if (dx * direction.x === -CELL_SIZE || dy * direction.y === -CELL_SIZE) return;
+            direction = { x: dx, y: dy };
+        };
+        document.getElementById('upBtn').addEventListener('click', () => setDir(0, -CELL_SIZE));
+        document.getElementById('downBtn').addEventListener('click', () => setDir(0, CELL_SIZE));
+        document.getElementById('leftBtn').addEventListener('click', () => setDir(-CELL_SIZE, 0));
+        document.getElementById('rightBtn').addEventListener('click', () => setDir(CELL_SIZE, 0));
+
+        // Swipe gestures (fallback if user prefers not to use d‑pad)
+        let startX, startY;
+        canvas.addEventListener('touchstart', e => {
+            const t = e.touches[0];
+            startX = t.clientX;
+            startY = t.clientY;
+        });
+        canvas.addEventListener('touchend', e => {
+            const t = e.changedTouches[0];
+            const dx = t.clientX - startX;
+            const dy = t.clientY - startY;
+            if (Math.abs(dx) > Math.abs(dy)) {
+                // horizontal swipe
+                setDir(dx > 0 ? CELL_SIZE : -CELL_SIZE, 0);
+            } else {
+                // vertical swipe
+                setDir(0, dy > 0 ? CELL_SIZE : -CELL_SIZE);
+            }
+        });
+
+        // ---------- Init ----------
+        resizeCanvas();
+        // Redraw on orientation change / resize (WebView may fire resize)
+        window.addEventListener('resize', resizeCanvas);
     </script>
 </body>
 </html>
